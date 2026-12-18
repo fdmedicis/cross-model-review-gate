@@ -210,7 +210,7 @@ def notify(verdict: dict, ev: dict, *, mode: str, bypass_allowed: bool = False) 
                            + (_bypass_how(ev) if bypass_allowed else
                               "Add a fallback provider key to this repo, or wait until the reviewer is available."))
             elif blocked:
-                outcome = ("This pull request **must not merge** as it is." if mode == "merge"
+                outcome = ("**Not recommended to merge** as it is: see the reasons above." if mode == "merge"
                            else "Merging this as it is would be **blocked at deploy**.")
             else:
                 outcome = "The gate has no objection."
