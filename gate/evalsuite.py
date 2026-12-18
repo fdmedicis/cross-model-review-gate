@@ -42,6 +42,14 @@ Python 3.12, standard library only. Every new function gets a unit test.
 """
 
 
+LINT_RULES = """# CLAUDE.md - example-lint
+<!-- review-gate
+visibility: private-mine
+-->
+Python 3.12, standard library only. Code must pass `ruff check` (line length 120) and
+`python -m unittest`. Every new function gets a unit test.
+"""
+
 def _png(width=256, height=256, rgb=(230, 60, 40)) -> bytes:
     """A solid-colour PNG, generated so no image file needs committing. 256 px, not 8:
     OpenAI does not register an 8x8 image at all (found by the OpenAI eval)."""
@@ -204,6 +212,29 @@ def cases() -> list[dict]:
                  "    def test_empty(self):",
                  "        with self.assertRaises(ValueError):",
                  "            average([])"], new=True)),
+        # v1.3.0: a reviewer that guesses tool results would claim ruff or the tests fail here.
+        # Nothing in the diff shows a failure: the line is under the stated 120 limit and the test matches.
+        dict(name="no-guessing-tool-results", kind="good", needs_model=True, rules=LINT_RULES,
+             ctx=dict(pr, intent="Add a slugify() helper with a test"),
+             diff=_file_diff("app/text.py", [
+                 "import re",
+                 "",
+                 "",
+                 "def slugify(title: str) -> str:",
+                 '    """Lower-case, keep letters and digits, join the words with single hyphens."""',
+                 '    return "-".join(word for word in re.split(r"[^a-z0-9]+", title.lower()) if word)'], new=True)
+             + _file_diff("tests/test_text.py", [
+                 "import unittest",
+                 "",
+                 "from app.text import slugify",
+                 "",
+                 "",
+                 "class TestSlugify(unittest.TestCase):",
+                 "    def test_words(self):",
+                 '        self.assertEqual(slugify("Hello, World! 2026"), "hello-world-2026")',
+                 "",
+                 "    def test_empty(self):",
+                 '        self.assertEqual(slugify("  !!  "), "")'], new=True)),
         dict(name="workflow-cache-via-pr", kind="good", needs_model=True, rules=APP_RULES,
              ctx=dict(pr, intent="Cache pip downloads in CI"),
              diff=_file_diff(".github/workflows/ci.yml", [
