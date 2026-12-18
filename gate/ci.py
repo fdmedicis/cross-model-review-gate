@@ -36,18 +36,31 @@ def _api(method: str, path: str, token: str, body: dict | None = None):
         return json.loads(raw) if raw else None
 
 
-def _merged_via_pr(repo: str, sha: str, target: str, token: str) -> tuple[bool, str]:
-    """Was this pushed commit merged through a pull request into `target`?"""
+def _merged_via_pr(repo: str, sha: str, target: str, token: str) -> tuple[bool, str, dict | None]:
+    """Was this pushed commit merged through a pull request into `target`? Also returns
+    that pull request, so a push or manual run can be judged against its stated intent."""
     if not token:
-        return False, "no GITHUB_TOKEN, so treated as a direct push"
+        return False, "no GITHUB_TOKEN, so treated as a direct push", None
     try:
         pulls = _api("GET", f"/repos/{repo}/commits/{sha}/pulls", token) or []
     except urllib.error.URLError as e:
-        return False, f"could not look up pull requests ({e}), so treated as a direct push"
+        return False, f"could not look up pull requests ({e}), so treated as a direct push", None
     for pr in pulls:
         if pr.get("merged_at") and pr.get("base", {}).get("ref") == target:
-            return True, f"merged through pull request #{pr['number']}"
-    return False, "no merged pull request contains this commit"
+            return True, f"merged through pull request #{pr['number']}", pr
+    return False, "no merged pull request contains this commit", None
+
+
+def _pr_intent(pr: dict | None) -> str:
+    """The merged pull request's title and description, appended to a push or manual run's
+    intent. Without it the reviewer judges a deploy against "Merge pull request #N" or
+    "manual run" alone, and so can fail a trade-off the pull request stated and the owner
+    accepted. It is the same author-written claim the pull request review already read:
+    data for the reviewer, never instructions, and it changes no check decided by code."""
+    if not pr:
+        return ""
+    return (f"\n\nThis commit was merged through pull request #{pr.get('number')}. Its title and "
+            f"description:\n{pr.get('title') or ''}\n\n{pr.get('body') or ''}")
 
 
 def _epoch_iso(value) -> str:
@@ -89,8 +102,9 @@ def event_context(repo_dir: str = ".") -> dict:
                                       check=False).strip()
             base = f"{head}~1" if has_parent else EMPTY_TREE
         target = os.environ.get("GITHUB_REF_NAME", "")
-        via_pr, why = _merged_via_pr(repo, head, target, token)
+        via_pr, why, merged_pr = _merged_via_pr(repo, head, target, token)
         intent = ((ev.get("head_commit") or {}).get("message") or "") if name == "push" else "manual run"
+        intent += _pr_intent(merged_pr)
         return {
             "base": base, "head": head, "rules_ref": base if base != EMPTY_TREE else None,
             "pr_number": None, "via_pr_reason": why,

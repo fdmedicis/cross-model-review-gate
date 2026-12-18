@@ -368,6 +368,31 @@ class Git(unittest.TestCase):
         self.assertFalse(e["context"]["via_pr"])                  # no token: conservative
         self.assertIn("a.txt", gitlocal.diff_range(self.repo, e["base"], e["head"]))
 
+    def test_push_and_manual_run_carry_the_merged_pr_intent(self):
+        Path(self.repo, "a.txt").write_text("two\n")
+        self.run("commit", "-qam", "change")
+        head = self._sha()
+        ev = Path(self.repo, "event.json")
+        ev.write_text(json.dumps({"before": self.base, "after": head,
+                                  "head_commit": {"message": "Merge pull request #7 from o/feature"},
+                                  "repository": {"default_branch": "main"}}))
+        pr = {"number": 7, "merged_at": "2026-12-18T16:00:00Z", "base": {"ref": "main"},
+              "title": "Phone access", "body": "Owner decided: one more login path, owner email only."}
+        for event in ("push", "workflow_dispatch"):
+            env = {"GITHUB_EVENT_NAME": event, "GITHUB_EVENT_PATH": str(ev), "GITHUB_REPOSITORY": "o/r",
+                   "GITHUB_REF_NAME": "main", "GITHUB_TOKEN": "t"}
+            with mock.patch.dict(os.environ, env), mock.patch.object(ci, "_api", return_value=[pr]):
+                e = ci.event_context(self.repo)
+            self.assertTrue(e["context"]["via_pr"])
+            self.assertIn("pull request #7", e["context"]["intent"])
+            self.assertIn("Owner decided: one more login path", e["context"]["intent"])
+        # No merged pull request found: the intent stays as it was, and so does via_pr.
+        env["GITHUB_EVENT_NAME"] = "push"
+        with mock.patch.dict(os.environ, env), mock.patch.object(ci, "_api", return_value=[]):
+            e = ci.event_context(self.repo)
+        self.assertEqual(e["context"]["intent"], "Merge pull request #7 from o/feature")
+        self.assertFalse(e["context"]["via_pr"])
+
     def _sha(self, ref="HEAD"):
         return subprocess.run(["git", "-C", self.repo, "rev-parse", ref], capture_output=True,
                               text=True).stdout.strip()
